@@ -419,10 +419,11 @@ void DeleteFiber(void *fiber) {
 void *GetCurrentFiber(void) { return t_fiber; }
 void *GetFiberData(void) { return t_fiber ? t_fiber->param : NULL; }
 
-/* ---- write watch (MEM_WRITE_WATCH, GetWriteWatch): userfaultfd write-protection in async mode, where the kernel itself
- * lifts a page's protection at its first write (also a write by a system call or a driver), and PAGEMAP_SCAN, which lists
- * the pages written and protects them again in one call (Linux 6.7+; Wine emulates write watches the same way). Where the
- * kernel has neither (or userfaultfd is not allowed), a reservation is not watched and the callers hash, as before.
+/* ---- write watch (MEM_WRITE_WATCH, GetWriteWatch), contributed by Zexyen (PR #48, finding 155): userfaultfd
+ * write-protection in async mode, where the kernel itself lifts a page's protection at its first write (also a write by a
+ * system call or a driver), and PAGEMAP_SCAN, which lists the pages written and protects them again in one call (Linux
+ * 6.7+; Wine emulates write watches the same way). Where the kernel has neither (or userfaultfd is not allowed), a
+ * reservation is not watched and the callers hash, as before.
  * The kernel ABI is spelled out here: the toolchain's kernel headers may be older than these calls. */
 #define WW_UFFD_API 0xAAull
 #define WW_UFFD_USER_MODE_ONLY 1
