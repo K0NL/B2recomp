@@ -178,6 +178,9 @@ and `runtime/build_glslang.bat` here, plus glslang {glslang} at the address abov
 # (a zip tool may not make them): Python's are left out (./B2recomp runs bin/python3.13, the file they point to), SDL3 is
 # linked by its file name. The tool trees are copied member by member from their archives, nothing is unpacked on NTFS.
 LINUX_TOOLS = {'zig': '0.17.0', 'python': '3.13.16', 'pbs': '20261013', 'tcltk': '9.0.4', 'SDL3': '3.4.18', 'glslang': '16.6.0'}
+# The compiler's date in the package: compile_main.py's stamps know a compiler by path, size and time, so with the day's date
+# every update compiled all files again. Fixed to Linux Test 9's: builds made with it stay valid (another zig, another size)
+ZIG_DATE = (2026, 10, 22, 0, 39, 40)
 LINUX_EXEC = ('B2recomp', 'scripts/play.sh', 'scripts/report.sh', 'scripts/package/B2recomp.sh',
               'scripts/package/linux_deps.sh', 'scripts/package/linux_tk.sh')
 PY_SKIP = ('/lib/python3.13/test/', '/lib/python3.13/idlelib/', '/lib/python3.13/turtledemo/', '/lib/python3.13/ensurepip/',
@@ -218,18 +221,19 @@ class ArchiveOut:
         else:
             self.t = tarfile.open(path, 'w:gz', compresslevel=6)
 
-    def put(self, arc, data, mode=0o644):
+    def put(self, arc, data, mode=0o644, date=None):
         self.n += 1
         self.size += len(data)
         if self.zip:
-            zi = zipfile.ZipInfo(arc, date_time=time.localtime(self.now)[:6])
+            zi = zipfile.ZipInfo(arc, date_time=date or time.localtime(self.now)[:6])
             zi.create_system = 3                             # Unix: unzip / file managers restore the mode
             zi.external_attr = (0o100000 | (mode & 0o7777)) << 16
             zi.compress_type = zipfile.ZIP_DEFLATED
             self.z.writestr(zi, data)
         else:
             ti = tarfile.TarInfo(arc)
-            ti.size, ti.mode, ti.mtime, ti.uid, ti.gid, ti.uname, ti.gname = len(data), mode, int(self.now), 0, 0, '', ''
+            ti.size, ti.mode, ti.uid, ti.gid, ti.uname, ti.gname = len(data), mode, 0, 0, '', ''
+            ti.mtime = int(time.mktime(date + (0, 0, -1)) if date else self.now)
             self.t.addfile(ti, io.BytesIO(data))
 
     def close(self):
@@ -345,7 +349,8 @@ def main_linux():
                 if any(s in '/' + rest for s in skip) or rest.endswith('.a'):
                     continue
                 rest = (rename or {}).get(rest, rest)
-                a.put(prefix + rest, z.extractfile(m).read(), m.mode & 0o7777)
+                a.put(prefix + rest, z.extractfile(m).read(), m.mode & 0o7777,
+                      ZIG_DATE if prefix + rest == 'B2recomp/deps/zig/zig' else None)
     from_archive(need['zig'], 'r|xz', 'zig-x86_64-linux-%s/' % LINUX_TOOLS['zig'], 'B2recomp/deps/zig/')
     from_archive(need['python'], 'r|gz', 'python/', 'B2recomp/deps/python/', PY_SKIP,
                  {'lib/libtcl9tk9.0.so': 'lib/tk-bitmap/libtcl9tk9.0.so'} if have_tk else None)
