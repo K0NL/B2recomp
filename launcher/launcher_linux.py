@@ -20,7 +20,11 @@ Made easier for players (2026-10-18; the Windows launcher should get the same, n
   open B2recomp from their desktop's app launcher (KDE, GNOME, wofi / rofi ...) instead of a script; after the build it
   gets the game's icon (made from the player's own dump); kept pointing at this folder; not made again once the player
   removed it (./B2recomp --add-to-menu / --remove-from-menu)
-Test with another screen scale: B2RECOMP_LAUNCHER_DPI=<dpi> (96 = 100 %).
+  ./B2recomp --play: the game without this window (Steam's launch options: the Steam Deck's Game Mode; the menu entry's
+  right-click "Play without the launcher"); the window still comes to build or update the game first, without a Vulkan
+  driver and after the game stopped with an error (finding 153)
+The windows fit the desktop's work area with a title bar (finding 153: the Steam Deck's 1280 x 800 with KDE's panel).
+Test with another screen scale: B2RECOMP_LAUNCHER_DPI=<dpi> (96 = 100 %); another work area: B2RECOMP_LAUNCHER_WORKAREA=<w>x<h>.
 """
 import json
 import os
@@ -355,6 +359,120 @@ def vulkan_problem():
             'driver (Arch nvidia-utils).')
 
 
+def x11_desktop():
+    """What the X server Tk draws on (Xwayland in a Wayland session) says about the desktop, which Tk itself does not tell
+    (finding 153): 'work' = the work area (x, y, w, h), the screen without its panels (_NET_WORKAREA), or None;
+    'monitors' = [(x, y, w, h, primary)] (RandR); 'pointer' = (x, y) or None; 'wm' = the window manager's name ('' none).
+    Read on a connection of its own (libX11 / libXrandr through ctypes); whatever fails stays empty.
+    TEST: B2RECOMP_LAUNCHER_WORKAREA=<width>x<height> (a work area at 0,0), B2RECOMP_LAUNCHER_MONITOR=<w>x<h>[+<x>+<y>]."""
+    import ctypes
+    out = {'work': None, 'monitors': [], 'pointer': None, 'wm': ''}
+    try:
+        x = ctypes.CDLL('libX11.so.6')
+    except OSError:
+        x = None
+    vp, ul, cint = ctypes.c_void_p, ctypes.c_ulong, ctypes.c_int
+    d = None
+    if x:
+        x.XOpenDisplay.restype, x.XOpenDisplay.argtypes = vp, [ctypes.c_char_p]
+        x.XDefaultRootWindow.restype, x.XDefaultRootWindow.argtypes = ul, [vp]
+        x.XInternAtom.restype, x.XInternAtom.argtypes = ul, [vp, ctypes.c_char_p, cint]
+        x.XGetWindowProperty.restype = cint
+        x.XGetWindowProperty.argtypes = [vp, ul, ul, ctypes.c_long, ctypes.c_long, cint, ul, ctypes.POINTER(ul),
+                                         ctypes.POINTER(cint), ctypes.POINTER(ul), ctypes.POINTER(ul), ctypes.POINTER(vp)]
+        x.XQueryPointer.restype = cint
+        x.XQueryPointer.argtypes = [vp, ul, ctypes.POINTER(ul), ctypes.POINTER(ul)] + [ctypes.POINTER(cint)] * 4 + [ctypes.POINTER(ctypes.c_uint)]
+        x.XFree.argtypes, x.XCloseDisplay.argtypes = [vp], [vp]
+        d = x.XOpenDisplay(None)
+    if d:
+        try:
+            root = x.XDefaultRootWindow(d)
+
+            def prop(win, name, n):                      # a property's items: C longs (format 32) or bytes (format 8)
+                atom = x.XInternAtom(d, name, 1)
+                if not atom:
+                    return None
+                typ, fmt, cnt, after, data = ul(), cint(), ul(), ul(), vp()
+                if x.XGetWindowProperty(d, win, atom, 0, n, 0, 0, ctypes.byref(typ), ctypes.byref(fmt), ctypes.byref(cnt),
+                                        ctypes.byref(after), ctypes.byref(data)) != 0 or not data.value:
+                    return None
+                try:
+                    if fmt.value == 32:
+                        return [int(v) for v in ctypes.cast(data, ctypes.POINTER(ctypes.c_long))[:cnt.value]]
+                    if fmt.value == 8:
+                        return ctypes.string_at(data, cnt.value)
+                    return None
+                finally:
+                    x.XFree(data)
+            wa = prop(root, b'_NET_WORKAREA', 4)
+            if wa and len(wa) >= 4 and wa[2] >= 320 and wa[3] >= 240:
+                out['work'] = tuple(wa[:4])
+            chk = prop(root, b'_NET_SUPPORTING_WM_CHECK', 1)
+            if chk:
+                name = prop(chk[0], b'_NET_WM_NAME', 64)
+                out['wm'] = name.decode('utf-8', 'replace') if isinstance(name, bytes) else ''
+            rr, cr, rx, ry, wx, wy, mask = ul(), ul(), cint(), cint(), cint(), cint(), ctypes.c_uint()
+            if x.XQueryPointer(d, root, ctypes.byref(rr), ctypes.byref(cr), ctypes.byref(rx), ctypes.byref(ry),
+                               ctypes.byref(wx), ctypes.byref(wy), ctypes.byref(mask)):
+                out['pointer'] = (rx.value, ry.value)
+            try:
+                xr = ctypes.CDLL('libXrandr.so.2')
+
+                class Mon(ctypes.Structure):
+                    _fields_ = [('name', ul), ('primary', cint), ('automatic', cint), ('noutput', cint), ('x', cint),
+                                ('y', cint), ('width', cint), ('height', cint), ('mwidth', cint), ('mheight', cint),
+                                ('outputs', ctypes.POINTER(ul))]
+                xr.XRRGetMonitors.restype = ctypes.POINTER(Mon)
+                xr.XRRGetMonitors.argtypes = [vp, ul, cint, ctypes.POINTER(cint)]
+                xr.XRRFreeMonitors.argtypes = [ctypes.POINTER(Mon)]
+                n = cint()
+                mons = xr.XRRGetMonitors(d, root, 1, ctypes.byref(n))
+                if mons:
+                    out['monitors'] = [(mons[i].x, mons[i].y, mons[i].width, mons[i].height, bool(mons[i].primary))
+                                       for i in range(n.value) if mons[i].width > 0 and mons[i].height > 0]
+                    xr.XRRFreeMonitors(mons)
+            except (OSError, AttributeError):
+                pass
+        except Exception:                                  # never stop the launcher for what it could not ask
+            pass
+        finally:
+            x.XCloseDisplay(d)
+    m = re.match(r'^(\d+)x(\d+)$', os.environ.get('B2RECOMP_LAUNCHER_WORKAREA', ''))
+    if m:
+        out['work'] = (0, 0, int(m.group(1)), int(m.group(2)))
+    m = re.match(r'^(\d+)x(\d+)(?:\+(\d+)\+(\d+))?$', os.environ.get('B2RECOMP_LAUNCHER_MONITOR', ''))
+    if m:
+        out['monitors'] = [(int(m.group(3) or 0), int(m.group(4) or 0), int(m.group(1)), int(m.group(2)), True)]
+    return out
+
+
+def in_game_mode(wm=''):
+    """Steam's Game Mode (gamescope: no panels, no title bars, one window shown at a time, scaled by gamescope).
+    TEST: B2RECOMP_LAUNCHER_GAMEMODE=1 (finding 153)."""
+    e = os.environ
+    return e.get('B2RECOMP_LAUNCHER_GAMEMODE') == '1' or 'gamescope' in e.get('XDG_CURRENT_DESKTOP', '').lower() or \
+        bool(e.get('GAMESCOPE_WAYLAND_DISPLAY')) or 'gamescope' in wm.lower()
+
+
+def game_start():
+    """How Play starts the game: (argv, env, log file). The first start puts save slot 1 at the first chapter."""
+    user = os.path.join(OUT, 'play', 'userdata')
+    os.makedirs(user, exist_ok=True)
+    if not os.path.exists(os.path.join(user, 'save')):      # first start: slot 1 at the first chapter, when there is one
+        pro = os.path.join(BUILD, 'saves', 'after-prologue')
+        if os.path.exists(os.path.join(pro, 'save')):
+            shutil.copytree(pro, user, dirs_exist_ok=True)
+    env = game_env()
+    env.update(SSBU_ROMFS=os.path.join(ROOT, 'targets', 'romfs'), SSBU_USERDATA=user, SSBU_SHOW='1', SSBU_VOLUME='100',
+               SSBU_FOCUS_NOTIFY='0')
+    fonts = os.path.join(ROOT, 'targets', 'sysdata', 'fonts')
+    if os.path.isdir(fonts):
+        env['SSBU_FONTS'] = fonts
+    else:
+        env.pop('SSBU_FONTS', None)
+    return [GAME, ELF], env, os.path.join(OUT, 'play', 'stdout.txt')
+
+
 DESKTOP = os.path.join(os.path.expanduser('~'), '.local', 'share', 'applications', 'b2recomp.desktop')
 
 
@@ -380,7 +498,9 @@ def add_to_menu():
     lines = ['[Desktop Entry]', 'Type=Application', 'Name=B2recomp',
              'Comment=Bayonetta 2 Recompiled, built on this PC from your own dump',
              'Exec=sh ' + esc(quoted).replace('%', '%%'), 'Path=' + esc(ROOT), 'Icon=' + esc(icon), 'Terminal=false',
-             'Categories=Game;', 'StartupWMClass=B2recomp']
+             'Categories=Game;', 'StartupWMClass=B2recomp', 'Actions=play;', '',
+             '[Desktop Action play]', 'Name=Play without the launcher',      # finding 153: the right-click entry of --play
+             'Exec=sh ' + esc(quoted).replace('%', '%%') + ' --play']
     os.makedirs(os.path.dirname(DESKTOP), exist_ok=True)
     with open(DESKTOP, 'w', encoding='utf-8') as f:
         f.write('\n'.join(lines) + '\n')
@@ -404,6 +524,8 @@ def menu_entry_needed():
         return 'moved'
     if is_file(os.path.join(BUILD, 'bayonetta2.ico')) and 'b2recomp-icon.png' not in text:
         return 'icon'
+    if 'Actions=play;' not in text:                       # an entry from before --play (finding 153)
+        return 'action'
     return None
 
 
@@ -516,16 +638,18 @@ class Launcher:
         self.kwin = self.mwin = None
         self.widgets = []                                 # this screen's controls (destroyed when the screen changes)
         self.tips = {}
+        self.logf = os.path.join(BUILD, 'logs', 'launcher.log')
+        self.desk = x11_desktop()
+        self.game_mode = in_game_mode(self.desk['wm'])
+        self.area = self._area()
         self._scale()
+        self._fonts()
         self._style()
         root.title('B2recomp' if self.mode else 'B2recomp Launcher')
         root.configure(bg=C_BG)
         root.resizable(False, False)
-        W, H = self.S(WIN_W), self.S(WIN_H)
-        sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
-        root.geometry('%dx%d+%d+%d' % (W, H, max(0, (sw - W) // 2), max(0, (sh - H) // 2 - self.S(16))))
-        self.cv = tk.Canvas(root, width=W, height=H, bg=C_BG, highlightthickness=0, bd=0)
-        self.cv.place(x=0, y=0)
+        self.cv = tk.Canvas(root, width=self.S(WIN_W), height=self.S(WIN_H), bg=C_BG, highlightthickness=0, bd=0)
+        self._place()
         self.set_icon(root)
         self.paint()
         if self.mode:
@@ -536,18 +660,145 @@ class Launcher:
         root.protocol('WM_DELETE_WINDOW', self.on_close)
         root.after(100, self.tick)
         root.after(600, self.ensure_menu)
+        self.fits = 0
+        root.after(500, self.check_fit)
 
-    # ---------------------------------------------------------------- scale, fonts, theme
+    # ---------------------------------------------------------------- where, how large (finding 153)
+    def log(self, text):
+        """build/logs/launcher.log (in the report): what the launcher found about the screen and where its window went."""
+        try:
+            os.makedirs(os.path.dirname(self.logf), exist_ok=True)
+            with open(self.logf, 'a' if getattr(self, '_logged', False) else 'w', encoding='utf-8') as f:
+                f.write(text + '\n')
+            self._logged = True
+        except OSError:
+            pass
+
+    def _area(self):
+        """(x, y, w, h) the window has to fit into: the monitor under the pointer (else the primary one) inside the work
+        area; in Steam's Game Mode the whole screen (no panels, no title bar)."""
+        sw, sh = self.root.winfo_screenwidth(), self.root.winfo_screenheight()
+        mons = self.desk['monitors'] or [(0, 0, sw, sh, True)]
+        p = self.desk['pointer']
+        mon = next((m for m in mons if p and m[0] <= p[0] < m[0] + m[2] and m[1] <= p[1] < m[1] + m[3]), None) or \
+            next((m for m in mons if m[4]), mons[0])
+        x, y, w, h = mon[:4]
+        wa = self.desk['work']
+        if wa and not self.game_mode:                     # the work area's part of that monitor (panels left out)
+            x1, y1 = max(x, wa[0]), max(y, wa[1])
+            x2, y2 = min(x + w, wa[0] + wa[2]), min(y + h, wa[1] + wa[3])
+            if x2 - x1 >= 320 and y2 - y1 >= 240:
+                x, y, w, h = x1, y1, x2 - x1, y2 - y1
+        return x, y, w, h
+
     def _scale(self):
         try:
             dpi = float(os.environ.get('B2RECOMP_LAUNCHER_DPI') or 0) or self.root.winfo_fpixels('1i')
         except (ValueError, tk.TclError):
             dpi = 96.0
         k = max(1.0, dpi / 96.0) if not os.environ.get('B2RECOMP_LAUNCHER_DPI') else dpi / 96.0
-        sh = self.root.winfo_screenheight()                # the window must fit the screen (finding 123)
-        if WIN_H * k > sh - 48:
-            k = max(0.6, (sh - 48) / WIN_H)
-        self.k = k
+        # every window must fit the screen with its title bar (finding 123). Finding 153: on the Steam Deck's 1280 x 800
+        # screen in Desktop Mode, KDE's panel and the title bar took more than the 48 px kept free here before, and the
+        # row with Play was under the panel; then a Deck showed it far too large (both edges off the screen). Now the area
+        # of the monitor it opens on inside the work area, less room for a title bar (Game Mode: all of it, fullscreen),
+        # and check_fit measures where it went
+        x, y, w, h = self.area
+        aw, ah = (w, h) if self.game_mode else (w - 16, h - (48 if self.desk['work'] else 96))   # unknown panels: room for one
+        for ww, hh in ((WIN_W, WIN_H), (KeysWindow.W, KeysWindow.H), (ModsWindow.W, ModsWindow.H)):
+            k = min(k, aw / ww, ah / hh)
+        try:
+            forced = float(os.environ.get('B2RECOMP_LAUNCHER_SCALE') or 0)      # a player's own choice, as it is
+        except ValueError:
+            forced = 0
+        self.k = forced if 0.3 <= forced <= 4 else max(0.4, k)
+        try:
+            with open(os.path.join(ROOT, 'VERSION'), encoding='utf-8') as f:
+                version = f.read().strip()
+        except OSError:
+            version = '?'
+        self.log('B2recomp launcher %s: screen %dx%d (%.1f dpi), work area %s, monitors %s, pointer %s, window manager "%s", '
+                 'XDG_CURRENT_DESKTOP=%s XDG_SESSION_TYPE=%s GAMESCOPE_WAYLAND_DISPLAY=%s, Game Mode %s; area %s, scale %.3f%s'
+                 % (version, self.root.winfo_screenwidth(), self.root.winfo_screenheight(), dpi, self.desk['work'], self.desk['monitors'],
+                    self.desk['pointer'], self.desk['wm'], os.environ.get('XDG_CURRENT_DESKTOP', ''),
+                    os.environ.get('XDG_SESSION_TYPE', ''), os.environ.get('GAMESCOPE_WAYLAND_DISPLAY', ''),
+                    'yes' if self.game_mode else 'no', self.area, self.k, ' (B2RECOMP_LAUNCHER_SCALE)' if forced else ''))
+
+    def _place(self, size=None):
+        """The window's size and place in its area; in Game Mode fullscreen, the layout centred in it. size: the size the
+        window got instead of the one asked for (check_fit)."""
+        W, H = self.S(WIN_W), self.S(WIN_H)
+        ax, ay, aw, ah = self.area
+        if size or self.game_mode:
+            fw, fh = size or (aw, ah)
+            if self.game_mode and not size:
+                try:
+                    self.root.attributes('-fullscreen', True)
+                except tk.TclError:
+                    pass
+                self.root.geometry('%dx%d+%d+%d' % (fw, fh, ax, ay))
+            self.cv.place(x=max(0, (fw - W) // 2), y=max(0, (fh - H) // 2))
+            self.laid_for = (fw, fh)                       # the window's size this layout was made for
+        else:
+            self.root.geometry('%dx%d+%d+%d' % (W, H, ax + max(0, (aw - W) // 2), ay + max(0, (ah - H - 32) // 2)))   # centred with its title bar
+            self.cv.place(x=0, y=0)
+            self.laid_for = None                           # the size asked for
+        self.cv.configure(width=W, height=H)
+
+    def check_fit(self):
+        """Where the window went (finding 153): a window manager or gamescope may give it another size than asked (Game
+        Mode's fullscreen, a tiling window manager), or it may not fit its area with its frame. Then it is laid out again,
+        for the size it got or smaller, at most twice; build/logs/launcher.log says what was found."""
+        r = self.root
+        try:
+            r.update_idletasks()
+            W, H = r.winfo_width(), r.winfo_height()
+            cx, cy = r.winfo_rootx(), r.winfo_rooty()
+            m = re.match(r'^(\d+)x(\d+)([+-]+\d+)([+-]+\d+)$', r.wm_geometry())
+            fx, fy = (int(m.group(3).replace('+-', '-').lstrip('+')), int(m.group(4).replace('+-', '-').lstrip('+'))) if m else (cx, cy)
+        except (tk.TclError, ValueError):
+            return
+        want = self.laid_for or (self.S(WIN_W), self.S(WIN_H))
+        ax, ay, aw, ah = self.area
+        self.log('on screen: window %dx%d, inside at %d,%d, frame at %d,%d (laid out for %dx%d at scale %.3f)' % (W, H, cx, cy,
+                 fx, fy, want[0], want[1], self.k))
+        if self.fits >= 2 or self.brun or W < 50 or H < 50:
+            return
+        if abs(W - want[0]) > 2 or abs(H - want[1]) > 2:
+            self.fits += 1
+            k = min(W / WIN_W, H / WIN_H)                  # another size than the layout's: the layout fitted into it
+            self.log('another size than laid out for: laid out again at %.3f for %dx%d' % (k, W, H))
+            self.relayout(k, (W, H))
+        elif self.game_mode or self.laid_for:
+            return
+        else:
+            self.fits += 1
+            title, side = max(0, cy - fy), max(0, cx - fx)
+            room_w, room_h = aw - 2 * side, ah - title - side
+            if fx >= ax - 1 and fy >= ay - 1 and cx + W + side <= ax + aw + 1 and cy + H + side <= ay + ah + 1:
+                return                                     # it fits
+            k = self.k * min(1.0, room_w / max(1, W), room_h / max(1, H)) * 0.98
+            self.log('not inside its area %s with its frame (title bar %d px): laid out again at %.3f' % (self.area, title, k))
+            self.relayout(k)
+        r.after(500, self.check_fit)
+
+    def relayout(self, k, size=None):
+        """This window again at scale k (inside `size` when the window manager decided the size)."""
+        self.k = max(0.3, k)
+        self._fonts()
+        self._style()
+        for w in self.widgets:
+            w.destroy()
+        self.widgets = []
+        self._place(size)
+        self.paint()
+        if self.mode:
+            self.create_build_controls()
+        else:
+            self.create_controls()
+            self.load_all()
+
+    def _fonts(self):
+        k = self.k
         fams = set(tkfont.families(self.root))
         base = tkfont.nametofont('TkDefaultFont').actual('family')
         for f in ('Segoe UI', 'Noto Sans', 'Cantarell', 'Ubuntu', 'DejaVu Sans', 'Liberation Sans'):
@@ -976,24 +1227,10 @@ class Launcher:
         if problem and not messagebox.askyesno('B2recomp', problem + '\n\nStart the game anyway?', icon='warning',
                                                parent=self.root):
             return
-        user = os.path.join(OUT, 'play', 'userdata')
-        os.makedirs(user, exist_ok=True)
-        if not os.path.exists(os.path.join(user, 'save')):  # first start: slot 1 at the first chapter, when there is one
-            pro = os.path.join(BUILD, 'saves', 'after-prologue')
-            if os.path.exists(os.path.join(pro, 'save')):
-                shutil.copytree(pro, user, dirs_exist_ok=True)
-        env = game_env()
-        env.update(SSBU_ROMFS=os.path.join(ROOT, 'targets', 'romfs'), SSBU_USERDATA=user, SSBU_SHOW='1', SSBU_VOLUME='100',
-                   SSBU_FOCUS_NOTIFY='0')
-        fonts = os.path.join(ROOT, 'targets', 'sysdata', 'fonts')
-        if os.path.isdir(fonts):
-            env['SSBU_FONTS'] = fonts
-        else:
-            env.pop('SSBU_FONTS', None)
-        log = os.path.join(OUT, 'play', 'stdout.txt')
+        argv, env, log = game_start()
         try:
             with open(log, 'wb') as lf:
-                self.proc = subprocess.Popen([GAME, ELF], cwd=OUT, env=env, stdin=subprocess.DEVNULL, stdout=lf,
+                self.proc = subprocess.Popen(argv, cwd=OUT, env=env, stdin=subprocess.DEVNULL, stdout=lf,
                                              stderr=subprocess.STDOUT, start_new_session=True)
         except OSError as e:
             messagebox.showerror('B2recomp', 'Could not start build-linux/game_native (%s).' % e, parent=self.root)
@@ -1053,7 +1290,7 @@ class Launcher:
         if not r or r.returncode or not is_file(out):
             messagebox.showerror('B2recomp', 'The report could not be made:\n' + text[-600:], parent=self.root)
             return
-        self.set_status('Report made: b2recomp-report.tar.gz in the B2recomp folder.')
+        self.set_status('Report made: b2recomp-report.tar.gz.')      # the dialog below names the folder (2 lines at most: finding 153)
         if messagebox.askyesno('B2recomp', 'Report made:\n%s\n\nIt holds the logs and this PC\'s details, nothing of the game. '
                                'Send that file to whoever helps you, and say what happened.\n\nOpen its folder?' % out,
                                parent=self.root):
@@ -1072,7 +1309,7 @@ class Launcher:
             print('B2recomp: the app-menu entry could not be written (%s)' % e)
             return
         if why == 'added' and not self.status.cget('text'):
-            self.set_status('B2recomp is now in your app menu (under Games): next time, start it from there.')
+            self.set_status('Now in your app menu: start it from there.')      # 2 lines at most (finding 153)
 
     def on_close(self):
         if self.brun:
@@ -1139,8 +1376,8 @@ class Launcher:
         self.prefill_dump()
         self.bpath.trace_add('write', lambda *a: self.dump_check())
         self.dump_check()
-        self.set_status('B2recomp was updated: press Build to bring your game up to date (a minute or two; settings and '
-                        'saves stay).' if self.update and self.python else
+        self.set_status('B2recomp was updated: press Build (a minute or two). Your settings and saves stay.'   # 2 lines (finding 153)
+                        if self.update and self.python else
                         'Choose your dump folder, then press Build.' if self.python else
                         'Python was not found: the builder package brings its own (deps/python).')
 
@@ -1581,7 +1818,7 @@ class Dialog:
         self.top.title(title)
         self.top.resizable(False, False)
         W, H = app.S(w), app.S(h)
-        rx, ry = app.root.winfo_rootx(), app.root.winfo_rooty()
+        rx, ry = app.cv.winfo_rootx(), app.cv.winfo_rooty()      # the launcher's layout (centred in a fullscreen window in Game Mode)
         x = max(0, rx + (app.S(WIN_W) - W) // 2)
         y = max(0, ry + (app.S(WIN_H) - H) // 2)
         self.top.geometry('%dx%d+%d+%d' % (W, H, x, y))
@@ -2218,8 +2455,24 @@ def main():
         return 0
     build = '--build' in sys.argv[1:]
     update = needs_update()
+    stopped = 0
+    # finding 153: --play starts the game without this window (Steam's launch options, the Steam Deck's Game Mode), as
+    # Play does; the window still comes when the game must be built or brought up to date first, when no Vulkan driver
+    # is found (it says what to install) and when the game stops with an error (it says why and offers a report)
+    if '--play' in sys.argv[1:] and not build and not update and game_built() and not vulkan_problem():
+        argv, env, log = game_start()
+        try:
+            with open(log, 'wb') as lf:
+                stopped = subprocess.call(argv, cwd=OUT, env=env, stdin=subprocess.DEVNULL, stdout=lf, stderr=subprocess.STDOUT)
+        except OSError as e:
+            print('B2recomp: could not start build-linux/game_native (%s)' % e)
+            stopped = 127
+        if not stopped:
+            return 0
     root = tk.Tk(className='B2recomp')
     app = Launcher(root, build or update or (is_file(os.path.join(ROOT, 'scripts', 'setup.py')) and not game_built()), update)
+    if stopped:
+        root.after(300, lambda: app.game_stopped(stopped))
     root.mainloop()
     return 0
 

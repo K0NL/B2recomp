@@ -43,7 +43,9 @@ Playing
 - Open B2recomp from your app menu, then PLAY starts the game.
 - Settings live in config/ (graphics.ini, controllers.ini); the launcher edits them for you.
 - Your saves are in build-linux/play/userdata/
-- To play without the launcher, run scripts/play.sh
+- To play without the launcher: ./B2recomp --play (or right-click B2recomp in the app menu: "Play without the
+  launcher"). The launcher still opens when the game must be built again after an update, and when it stops with an
+  error. From a terminal, scripts/play.sh does the same and shows the game's output.
 
 AMD Radeon RX 400 / 500 cards (Polaris)
 - These cards run the full renderer on Linux. On Windows, AMD's driver for them lacks Vulkan features B2recomp
@@ -56,8 +58,11 @@ AMD Radeon RX 400 / 500 cards (Polaris)
 Steam Deck
 - Do steps 1 to 4 in Desktop Mode.
 - To play in Game Mode: in Desktop Mode open Steam, choose Games > "Add a Non-Steam Game to My Library...",
-  press Browse..., pick scripts/play.sh in this folder, then "Add Selected Programs".
-  Back in Game Mode it is in your library; the Deck's controls work as a controller.
+  tick B2recomp in the list (the first start put it there), then "Add Selected Programs".
+  Then in Steam: B2recomp > Properties > Launch Options, type   --play
+  Game Mode then starts the game at once, without the launcher window. After an update the build screen comes
+  first: press BUILD, then PLAY (the touchscreen works there). Without --play you get the launcher in Game Mode too.
+  The Deck's controls work as a controller. To change settings, start B2recomp from the app menu in Desktop Mode.
 
 
 Updating to a new version
