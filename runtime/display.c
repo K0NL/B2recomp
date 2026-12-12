@@ -280,6 +280,23 @@ static void speed_init(void) {
     if (g_lockstep) printf("display: SSBU_SPEED=%s: %s, one refresh per presented frame\n", e, g_speed > 0 ? "paced at n x 60 Hz" : "uncapped");
 }
 
+/* [Recomps#1] The touch key (nnhid.c, display_cursor_touch_pos below): a point of the window's client area (W x H) on the
+ * touch screen's 1280 x 720. With aspect = keep (graphics.ini, the default) the 16:9 picture keeps its shape in a window of
+ * another shape, with black bars (the same rule as nvn_vk_draw.c's present): the point is taken inside the picture, and a
+ * point on a bar is no touch. With aspect = stretch the whole client area is the picture. */
+static int display_touch_from_client(int px, int py, int W, int H, int *x, int *y) {
+    long long x0 = 0, y0 = 0, w = W, h = H;
+    if (W <= 0 || H <= 0) return 0;
+    if (!gfx_options()->aspect_stretch) {
+        long long ww = (long long)W * 720, hh = (long long)H * 1280;
+        if (ww > hh + 720) { w = (long long)H * 1280 / 720; x0 = (W - w) / 2; }          /* wider: bars left and right */
+        else if (hh > ww + 1280) { h = (long long)W * 720 / 1280; y0 = (H - h) / 2; }   /* taller: bars top and bottom */
+    }
+    if (w <= 0 || h <= 0 || px < x0 || py < y0 || px >= x0 + w || py >= y0 + h) return 0;
+    *x = (int)((px - x0) * 1280 / w); *y = (int)((py - y0) * 720 / h);
+    return 1;
+}
+
 int oe_exit_request(void);                            /* nnmisc.c */
 /* [Recomps#1] The mouse camera (nnhid.c mouse_stick, controllers.ini [keyboard] mouse_camera): raw mouse movement is gathered
  * here (WM_INPUT) and taken by the pad poll, only while the mouse is captured. Captured = the cursor hidden over the picture
@@ -292,6 +309,15 @@ static int g_mouse_clipped, g_mouse_grab;
 void display_mouse_want(int on) {
     InterlockedExchange(&g_mouse_want, on);
     if (g_hwnd) PostMessageA(g_hwnd, WM_APP + 7, 0, 0);       /* the window thread applies it */
+}
+/* [Recomps#1] The mouse cursor over the picture, in the touch screen's 1280 x 720 (nnhid.c: the keyboard's touch key;
+ * contributed by SchneiderrBR, PR #79, finding 158). 0 when the cursor is outside the picture (a black bar of aspect = keep
+ * counts as outside: display_touch_from_client) or there is no window. The cursor moves even while it is hidden for the
+ * camera. */
+int display_cursor_touch_pos(int *x, int *y) {
+    POINT p; RECT r;
+    if (!g_hwnd || !GetCursorPos(&p) || !ScreenToClient(g_hwnd, &p) || !GetClientRect(g_hwnd, &r)) return 0;
+    return display_touch_from_client(p.x, p.y, r.right, r.bottom, x, y);
 }
 void display_mouse_take(int *dx, int *dy) { *dx = InterlockedExchange(&g_mdx, 0); *dy = InterlockedExchange(&g_mdy, 0); }
 int display_mouse_hold(void) {                              /* 1 while the buttons of the capturing click are still down */
