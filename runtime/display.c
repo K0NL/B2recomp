@@ -180,10 +180,10 @@ static void precise_wait_until(LONGLONG target, HANDLE timer) {
 static DWORD WINAPI vblank_thread(LPVOID arg) {
     (void)arg;
 #ifndef _WIN32
-    /* [Recomps#1] Linux: no D3DKMT; the refresh clock is our own (a Linux vblank source: plan step 6) */
-    printf("display: no vblank source on Linux yet: the refresh clock stays our own clock%c", 10);
-    InterlockedExchange(&g_vb_state, -1);
-    return 0;
+    /* [Recomps#1] Linux: no D3DKMT. The vblanks come from the window system the window is on (runtime/linux/vblank.c:
+     * the compositor's presentation times on Wayland, Present on X11) and reach the lock through lx_vb_* (end of file) */
+    { DWORD lx_vblank_source(void *window); return lx_vblank_source((void *)g_hwnd); }
+    /* (as many lines as the Linux part had before: the Windows object keeps its debug line numbers) */
 #else
     HMODULE gdi = LoadLibraryA("gdi32.dll");
     LONG (WINAPI *open_adapter)(KmtOpenAdapterFromHdc *) = gdi ? (void *)GetProcAddress(gdi, "D3DKMTOpenAdapterFromHdc") : NULL;
@@ -1332,3 +1332,26 @@ static const ImportDef vi_imports[] = {
 void register_display_imports(void) {
     register_imports(vi_imports, (int)(sizeof vi_imports / sizeof vi_imports[0]));
 }
+
+#ifndef _WIN32
+/* [Recomps#1] Linux: the vblank source (runtime/linux/vblank.c, on the vblank thread) hands its vblanks to the display lock
+ * here, as the Windows vblank thread does above: lx_vb_state(1) while it measures, lx_vb_measured(period) once the refresh
+ * is known (the vsync thread decides the lock then), lx_vb_tick(steps, time of the newest) for every vblank,
+ * lx_vb_period(period) for the long-run period, lx_vb_state(-1) when there is none. Times and periods in QPC ticks
+ * (CLOCK_MONOTONIC nanoseconds on Linux). */
+void lx_vb_state(LONG st) { InterlockedExchange(&g_vb_state, st); }
+LONG lx_vb_get_state(void) { return g_vb_state; }
+void lx_vb_period(double period) {
+    AcquireSRWLockExclusive(&g_vb_lock);
+    g_vb_period = period;
+    ReleaseSRWLockExclusive(&g_vb_lock);
+}
+void lx_vb_measured(double period) { lx_vb_period(period); InterlockedExchange(&g_vb_state, 2); }
+void lx_vb_tick(LONG64 steps, LONG64 t) {
+    AcquireSRWLockExclusive(&g_vb_lock);
+    g_vb_count += steps;
+    g_vb_qpc = t;
+    ReleaseSRWLockExclusive(&g_vb_lock);
+    WakeAllConditionVariable(&g_vb_cv);
+}
+#endif

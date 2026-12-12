@@ -144,7 +144,7 @@ def main():
     os.makedirs(OBJH, exist_ok=True)
     if '--skip-so' not in sys.argv and link_so():
         return 1
-    srcs = host_sources() + ['linux/win32_compat.c', 'linux/waveout_sdl.c', 'linux/gl_stubs.c']
+    srcs = host_sources() + ['linux/win32_compat.c', 'linux/waveout_sdl.c', 'linux/gl_stubs.c', 'linux/vblank.c']
     t = time.time()
     objs, failed = [], []
     with concurrent.futures.ThreadPoolExecutor(jobs) as pool:
