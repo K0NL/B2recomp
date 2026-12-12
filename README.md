@@ -26,10 +26,11 @@ Measured on the developer's PC (Windows 11, 16 threads, a Vulkan 1.3 GPU):
 | Chapter 1 with a controller (DualSense, Xbox, Switch Pro and other SDL3 pads) | played by hand past the first part |
 | Standard test run (`scripts/bench.py`: tutorial and the first fight, scripted) | 59.5 fps at 60 and 119 fps at 120 (the display rate), 0 faults |
 | Frame rate 120 (beta) | the test fight at 119 fps on a 238 Hz monitor, each frame shown for two refreshes; combos, hit-stop, Witch Time, slow motions and stick-motion moves (back-forward, double tap) keep their 60 fps timing |
+| Videos | the title screen's trailer plays at full speed and to its end, at 60 and at 120 fps (since v0.3.5) |
 | HDR (Windows HDR on) | the picture goes out as HDR10, as bright as Windows' *SDR content brightness*, at no measurable cost (tested on an NVIDIA card) |
 | PlayStation / Xbox button pictures (with the prompt mod) | with Face buttons by printed letter they follow the printed letters, the action prompts in play included (tested with a DualSense) |
 | Later chapters | being played and tested |
-| Other PCs and GPUs | run by players on AMD Radeon cards (RX 560 to RX 9070 XT), on Windows 10 and on handheld PCs; fixes for their reports are in v0.2.1 to v0.2.6 and v0.3.4 |
+| Other PCs and GPUs | run by players on AMD Radeon cards (RX 560 to RX 9070 XT), on Windows 10 and on handheld PCs; fixes for their reports are in v0.2.1 to v0.2.6 and v0.3.5 |
 
 Expect bugs. Builds are compared with a scripted test run (`python scripts/bench.py`, see [BUILDING.md](BUILDING.md)).
 
@@ -114,11 +115,17 @@ Hover over any setting for a short explanation. Press **Save** (Play also saves)
   | Umbran Climax | Q |
   | Pause | Esc |
   | Menus: confirm / back | Enter / Backspace |
+  | Touch screen (a tap at the mouse cursor) | G (hold) |
 
   **Keyboard and mouse...** changes any key: click a slot, then press the key or mouse button you want (Delete clears
   it). The same window sets the mouse sensitivity and can turn the mouse camera off. In game the cursor is hidden and
   kept in the window; Alt+Tab lets it go. **Input** (top of the controller panel) can lock the game to the keyboard
   and mouse only, or to the controller only.
+
+  The **touch key** acts as a finger on the Switch's touch screen, at the mouse cursor. Turn the mouse camera off to see
+  the cursor; the key does nothing while **Input** is set to the controller only. It is not in the window above: for
+  another key, add a line such as `touch = T` under `[keyboard]` in `config\controllers.ini` (`touch = none` turns it
+  off).
 
 **6. Play.** Press **Play**. The first start takes about 10 seconds longer, and the first time you see a new place
 the game can hitch briefly while it prepares its graphics; this is saved, so it happens only once. Your saves are in
@@ -179,9 +186,15 @@ the game. They are ignored by git: never commit, upload or share them.
 - The lifter (`lifter/`) and the runtime (`runtime/`) started as copies of
   [ssbu-recomp](https://github.com/Denkishi/ssbu-recomp) by Denkishi (commit `3a96916`), licensed GPL-3.0-or-later;
   every change is marked `[Recomps#1]` and listed in `runtime/UPSTREAM.md` and `lifter/README.md`.
-- Contributions, with thanks: **Zexyen**, write watch on Linux: the kernel tracks which pages the game wrote, so the
-  textures are no longer checksummed every frame (`runtime/linux/win32_compat.c`, userfaultfd + PAGEMAP_SCAN;
-  [#48](https://github.com/K0NL/B2recomp/pull/48)).
+- Contributions, with thanks:
+  - **Zexyen**, write watch on Linux: the kernel tracks which pages the game wrote, so the textures are no longer
+    checksummed every frame (`runtime/linux/win32_compat.c`, userfaultfd + PAGEMAP_SCAN;
+    [#48](https://github.com/K0NL/B2recomp/pull/48)); and the shadow-map copy that Mesa RADV left empty, a dark box
+    around the characters on AMD under Linux (`runtime/nvn_vk_draw.c`; [#55](https://github.com/K0NL/B2recomp/pull/55)).
+  - **animefreak93**, videos at full speed and to their end at 120 fps: every audio output the game opens is kept apart
+    (`runtime/nnaudio.c`, `scripts/fps_patch.py`; [#65](https://github.com/K0NL/B2recomp/pull/65)).
+  - **SchneiderrBR**, the Switch's touch screen from the keyboard: hold G for a finger at the mouse cursor
+    (`runtime/nnhid.c`; [#79](https://github.com/K0NL/B2recomp/pull/79)).
 - Other open-source components and references: see [NOTICE.md](NOTICE.md).
 - Copyright (C) 2026 K0NL, the contributors named above for their contributions, and the ssbu-recomp authors for the
   parts taken from it. This project as a whole is licensed under the **GNU General Public License, version 3 or (at your

@@ -194,3 +194,20 @@ Both are marked `[Recomps#1]` in the code; the values the game sees are unchange
   only when chosen (`button_prompts`). `mod_family` guesses a prompt mod's kind from a word that starts with ds4, ds5,
   dualshock, dualsense, playstation, ps4, ps5 / xbox (or the word ps), so the DS4Prompts / XBOXPrompts folders of the
   GameBanana prompt mod 360121 need no [prompts] line.
+- 2026-10-24, `nvn_vk_draw.c` blit_tex (public PR #55 by Zexyen, issue #54; finding 156): a copy of a combined depth + stencil texture
+  is blitted one aspect at a time (nearest filter, as before). On Mesa RADV one blit with both aspects wrote nothing: the
+  game's copy of its 1024 x 2048 shadow map stayed zero, so a dark box lay around the characters. Other copies unchanged.
+- 2026-10-26, movie playback (public PR #65 by animefreak93, issue #63; finding 157): `nnaudio.c` keeps each AudioOut the game opens
+  apart (up to 4, `AoDev`: its own buffer queue, released list, event, waveOut stream, clock and statistics; log lines
+  tagged `[n]`); every AudioOut import looks it up by its `AudioOut *`. Upstream had one global AudioOut. The game opens two
+  during a movie (Wwise's at boot, CRI's own at 7101108f8c): the second open reset the shared queue and the two then took
+  each other's released buffers, so CRI's output, the movie's clock, ran at about 1/6 of real time and every movie was a
+  slideshow. `SSBU_WAV` / `SSBU_AUDIO_HASH` follow the first AudioOut, as before.
+- 2026-11-03, touch screen from the keyboard (public PR #79 by SchneiderrBR, finding 158; `nnhid.c`, `nnpad_sdl.c`, `display.c`): the
+  Switch's touch screen was always empty (docked). `[keyboard] touch = <key>` (default G, two keys allowed, none = off;
+  `nnpad_touch_vk()`) now holds one finger on the screen while it is down, at the mouse cursor's position over the picture
+  (`display_cursor_touch_pos()`: the picture scaled to 1280 x 720; nothing when the cursor is outside it). Added here to the
+  PR: with aspect = keep the picture's black bars are left out (`display_touch_from_client`, the present's rule).
+  `touch_sample()` in `nnhid.c` fills the TouchState (+8 attributes: 1 start on the press, 2 end on the release at the
+  last position) for both `GetTouchScreenStates<1>` and `GetTouchScreenState<16>`. The cursor moves while hidden for the
+  mouse camera, so `mouse_camera = off` shows where the touch lands.
