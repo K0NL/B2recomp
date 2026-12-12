@@ -867,6 +867,8 @@ static void rs_upload(VTex *vt, int level, int layer, uint64_t off, uint32_t row
     g_rs_up++;
 }
 static VTex *g_put_vt;
+static int g_put_new;                              /* [Recomps#1] finding 132: g_put_vt was made by this vt_get2 call (see vt_put) */
+static LONG64 g_put_again;                         /* [Recomps#1] finding 132: uploads into an image a transfer wrote and nothing read since */
 static uint32_t g_fmt_hist[256];                   /* images made per NVN format (printed with the totals) */
 static void vt_put(Tex *t, int level, int layer, int w, int h, int d, const void *data, size_t size, int rgba8, int64_t row_stride) {
     VTex *vt = g_put_vt;
@@ -886,6 +888,18 @@ static void vt_put(Tex *t, int level, int layer, int w, int h, int d, const void
     uint64_t off = ring_raw(data, size);           /* may submit what was recorded so far */
     free(tmp);
     pass_end(); cmd_begin();
+    if (level == 0 && layer == 0 && vt->layout == VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL && !g_put_new) {
+        /* [Recomps#1] finding 132: the first put of an upload (nvn_front_tex_read goes layer by layer, level by level)
+         * into an image already in TRANSFER_DST: an earlier transfer wrote it and nothing has read it since (a read changes the
+         * layout, with a barrier), e.g. a block-compressed texture made ahead (tex_ahead) and then rewritten by the game before
+         * its first draw. vt_layout does nothing for the same layout, and two transfer writes in one layout have no order
+         * without a barrier (finding 130): the earlier copy could land last, over the new texels. An image this vt_get2 call
+         * made needs none: its clear has finding 130's barrier, an image not cleared is still UNDEFINED. */
+        VkMemoryBarrier mb = {VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+        mb.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT; mb.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+        vkCmdPipelineBarrier(R.cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &mb, 0, NULL, 0, NULL);
+        g_put_again++;
+    }
     if (vt->rs) {                                  /* track O: the texture's own memory holds the game's size */
         if (!vt->is3d && (uint32_t)layer < (uint32_t)vt->layers) rs_upload(vt, level, layer, off, row_stride && vt->bpb ? (uint32_t)(row_stride / vt->bpb) : 0, 0, 0, 0, w, h);
         R.upload_bytes += (LONG64)size;
@@ -910,6 +924,7 @@ static volatile LONG g_in_fight;                   /* nvn_vk_m4.c (included furt
 static VTex *vt_get2(Tex *t, int sync) {
     VTex *vt = t->vk;
     LONG64 tu0 = 0, ub0 = R.upload_bytes;
+    int made = !vt;                                /* finding 132: vt_put's barrier is for an image an earlier call made */
     int clear_last = 0;                            /* TEST ONLY: SSBU_VK_CLEARLAST (finding 130) */
     if (!vt) {
         tu0 = tk();
@@ -977,7 +992,7 @@ static VTex *vt_get2(Tex *t, int sync) {
     vt_check(vt);
     if (sync && nvn_front_tex_changed(t, R.gen)) {
         if (!tu0) tu0 = tk();
-        g_put_vt = vt;
+        g_put_vt = vt; g_put_new = made;
         cmd_begin();
         if (!nvn_front_tex_read(t, vt->decode, vt_put)) { static int n; if (n++ < 20) printf("nvn_vk: texture %dx%d format 0x%x: its memory is not readable; not uploaded\n", t->b.width, t->b.height, t->b.format); }
         R.uploads++;
@@ -4756,6 +4771,7 @@ static void vkd_shutdown(void) {
         double k = 1000.0 / (double)fq.QuadPart;
         printf("nvn_vk_tex: textures made ahead of their first use: %lld (%.0f MB, %.0f ms in all, at most %.1f ms after one present); made or read at their use: %lld times, %.0f ms (of them in fight frames: %lld, %.0f ms)\n",
                (long long)g_ta_n, (double)g_ta_bytes / 1048576.0, (double)g_ta_tk * k, (double)g_ta_max_tk * k, (long long)g_late_n, (double)g_late_tk * k, (long long)g_late_fight_n, (double)g_late_fight_tk * k);
+        printf("nvn_vk_tex: uploads into an image an earlier transfer wrote and nothing read since (a transfer barrier first, finding 132): %lld\n", (long long)g_put_again);
     }
     frstat_report();
     if (RS_ON && rs_ui_native()) printf("nvn_vk_scale: SSBU_VK_UI_NATIVE=1: the window's textures are kept at the game's size; passes with such a colour target and a SCALED depth target (drawn without depth): %lld\n", (long long)g_rs_mixed);
