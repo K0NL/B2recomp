@@ -69,6 +69,7 @@
 !/scripts/fps_patch.py
 !/scripts/event_fix.py
 !/scripts/prompt_fix.py
+!/scripts/uw_patch.py
 !/scripts/bench.py
 !/scripts/make_package.py
 !/scripts/package/build.bat
