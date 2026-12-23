@@ -1,6 +1,17 @@
-# B2recomp
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/K0NL/B2recomp/main/docs/images/b2recomp-logo-dark.webp">
+    <img src="docs/images/b2recomp-logo.webp" alt="B2recomp" width="720">
+  </picture>
+</p>
 
-*by [K0NL](https://github.com/K0NL)*
+<p align="center">
+  <a href="https://github.com/K0NL/B2recomp/releases">
+    <img src="https://img.shields.io/github/downloads/K0NL/B2recomp/total" alt="GitHub downloads (all files of all releases)">
+  </a>
+</p>
+
+<p align="center"><em>by <a href="https://github.com/K0NL">K0NL</a></em></p>
 
 **B2recomp** (short for *Bayonetta 2 Recompiled*) is an unofficial static recompilation of *Bayonetta 2* (Nintendo
 Switch) for Windows. It translates the Switch version's AArch64 program code to C **on your own PC**, from **your own**

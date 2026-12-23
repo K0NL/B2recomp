@@ -17,6 +17,10 @@
 !/README.md
 !/BUILDING.md
 
+# ---- 2b. the README's pictures (the project's own logo; no game art)
+!/docs/images/b2recomp-logo.webp
+!/docs/images/b2recomp-logo-dark.webp
+
 # ---- 3. lifter (GPL-3.0 copy of ssbu-recomp tools/lifter + our changes)
 !/lifter/LICENSE
 !/lifter/gen_quad_tests.py
